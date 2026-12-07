@@ -35,6 +35,8 @@ JSON-схема оценки: `${CLAUDE_SKILL_DIR}/comment-review.schema.json`.
 результата выполнения:
 
 ```sh
+# codex -o fails with ENOTDIR if the path contains a symlink.
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd -P)
 set --
 i=0
 for url in $(echo '$ARGUMENTS' | tr ',' ' '); do

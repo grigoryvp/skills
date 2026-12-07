@@ -32,6 +32,8 @@ JSON-схема замечаний: `${CLAUDE_SKILL_DIR}/code-review.schema.json
 результата выполнения:
 
 ```sh
+# codex -o fails with ENOTDIR if the path contains a symlink.
+mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd -P)
 start=$(date +%s)
 codex exec -s read-only --ephemeral \
   --output-schema "${CLAUDE_SKILL_DIR}/code-review.schema.json" \
