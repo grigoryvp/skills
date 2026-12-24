@@ -1,17 +1,21 @@
 ---
 name: code-review
-description: Ревью изменений в текущей ветке
+description: Ревью изменений в текущей ветке или всего кода указанного файла
+argument-hint: "[файл]"
 disable-model-invocation: true
 metadata:
-  version: "1.0.6"
+  version: "1.0.7"
 # - Скилл заменяет встроенный /code-review
 # - Если запускать ревьюеров в фоне, то claude считает это "завершение хода"
 #   и отправляет в терминал OSC 7501 "done", так что терминал показывает
 #   "done". Задача при этом еще не выполнена.
 ---
 
-Проведи ревью изменений в текущей ветке двумя независимыми ревьюерами
-параллельно, затем объедини их замечания.
+Проведи ревью двумя независимыми ревьюерами параллельно, затем объедини их
+замечания.
+
+Файл для ревью: `$ARGUMENTS`. Если файл указан, то ревью всего кода файла,
+если не указан — всех изменений в текущей ветке.
 
 Промпт ревью: `${CLAUDE_SKILL_DIR}/code-review.md`.
 JSON-схема замечаний: `${CLAUDE_SKILL_DIR}/code-review.schema.json`.
@@ -26,6 +30,9 @@ JSON-схема замечаний: `${CLAUDE_SKILL_DIR}/code-review.schema.json
 Проверь, что текущая ветка содержит все изменения из upstream. Если это
 не так — сообщи и заверши выполнение скилла.
 
+Если указан файл для ревью, проверь, что он существует. Если это не так —
+сообщи и заверши выполнение скилла.
+
 ## Шаг 2. Запусти обоих ревьюеров и дождись их
 
 Запусти команду ниже одним вызовом shell с таймаутом 30 минут и дождись
@@ -34,16 +41,23 @@ JSON-схема замечаний: `${CLAUDE_SKILL_DIR}/code-review.schema.json
 ```sh
 # codex -o fails with ENOTDIR if the path contains a symlink.
 mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd -P)
+review_file='$ARGUMENTS'
+# The path has a leading "@" if it was entered as a file mention.
+printf 'REVIEW_FILE=%s\n' "${review_file#@}" \
+  | uvx --from jinja2-cli jinja2 --format=env --strict \
+    "${CLAUDE_SKILL_DIR}/code-review.md" \
+  > "$OUT/code-review-prompt.md" || exit 1
+
 start=$(date +%s)
 codex exec -s read-only --ephemeral \
   --output-schema "${CLAUDE_SKILL_DIR}/code-review.schema.json" \
-  -o "$OUT/codex-review.json" - < "${CLAUDE_SKILL_DIR}/code-review.md" \
+  -o "$OUT/codex-review.json" - < "$OUT/code-review-prompt.md" \
   > "$OUT/codex-review.log" 2>&1 &
 codex_pid=$!
 
 claude -p --output-format stream-json --verbose \
   --json-schema "$(cat "${CLAUDE_SKILL_DIR}/code-review.schema.json")" \
-  < "${CLAUDE_SKILL_DIR}/code-review.md" \
+  < "$OUT/code-review-prompt.md" \
   > "$OUT/claude-review.jsonl" 2> "$OUT/claude-review.log" &
 claude_pid=$!
 
