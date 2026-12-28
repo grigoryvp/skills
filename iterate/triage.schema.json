@@ -17,7 +17,7 @@
             "type": "string",
             "enum": [
               "in-scope", "assumption", "hypothetical", "pre-existing", "decision",
-              "fix-of-fix", "style", "done", "design", "oscillation"
+              "fix-of-fix", "chain-cost", "style", "done", "design", "oscillation"
             ]
           },
           "reason": { "type": "string" },
