@@ -4,9 +4,8 @@ description: Ревью замечания к GitLab / GitHub MR по URL ком
 argument-hint: <URL комментария> ...
 disable-model-invocation: true
 metadata:
-  version: "1.0.9"
-# - Запуск ревьюеров повторяет скилл code-review.
-# - Codex запускается в workspace-write с сетью: в read-only sandbox нет
+  version: "1.0.10"
+# - Codex запускается с сетью (--codex-network): в read-only sandbox нет
 #   сети, и ревьюер не может получить замечание через gh / glab.
 ---
 
@@ -35,43 +34,21 @@ JSON-схема оценки: `${CLAUDE_SKILL_DIR}/comment-review.schema.json`.
 результата выполнения:
 
 ```sh
-# codex -o fails with ENOTDIR if the path contains a symlink.
-mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd -P)
 set --
 i=0
 for url in $(echo '$ARGUMENTS' | tr ',' ' '); do
   i=$((i + 1))
-  d="$OUT/$i"
-  mkdir -p "$d"
   echo "$i: $url"
-  printf 'REVIEW_URL=%s\n' "$url" \
-    | uvx --from jinja2-cli jinja2 --format=env --strict \
-      "${CLAUDE_SKILL_DIR}/comment-review.md" \
-    > "$d/comment-review-prompt.md"
-
-  start=$(date +%s)
-  {
-    codex exec -s workspace-write --ephemeral \
-      -c sandbox_workspace_write.network_access=true \
-      --output-schema "${CLAUDE_SKILL_DIR}/comment-review.schema.json" \
-      -o "$d/codex-review.json" - < "$d/comment-review-prompt.md" \
-      > "$d/codex-review.log" 2>&1
-    echo "$i codex exit: $?, time: $(( $(date +%s) - start ))s"
-  } &
-  set -- "$@" $!
-
-  {
-    claude -p --output-format stream-json --verbose \
-      --json-schema "$(cat "${CLAUDE_SKILL_DIR}/comment-review.schema.json")" \
-      < "$d/comment-review-prompt.md" \
-      > "$d/claude-review.jsonl" 2> "$d/claude-review.log"
-    echo "$i claude exit: $?"
-  } &
+  mkdir -p "$OUT/$i" || exit 1
+  "${CLAUDE_SKILL_DIR}/../lib/run-reviewers.sh" --codex-network \
+    --var "REVIEW_URL=$url" \
+    "${CLAUDE_SKILL_DIR}/comment-review.md" \
+    "${CLAUDE_SKILL_DIR}/comment-review.schema.json" \
+    "$OUT/$i" > "$OUT/$i/run.out" 2>&1 &
   set -- "$@" $!
 done
-
 wait "$@"
-echo "claude effort: ${CLAUDE_CODE_EFFORT_LEVEL:-default}"
+for f in "$OUT"/[0-9]*/run.out; do echo "== $f"; cat "$f"; done
 ```
 
 Шаги 3–5 выполни для каждого URL по порядку, считая `$OUT` директорией
@@ -79,16 +56,13 @@ echo "claude effort: ${CLAUDE_CODE_EFFORT_LEVEL:-default}"
 
 ## Шаг 3. Проверь результаты ревьюеров
 
-Если один из ревьюеров завершился с ошибкой или его JSON-файл отсутствует или
-пуст, покажи хвост лога и продолжай только с оценкой второго ревьюера,
-явно это отметив.
+Скрипт печатает статус каждого ревьюера и хвост лога упавшего. Оценки
+ревьюера, завершившегося успешно, — в `$OUT/codex.json` и `$OUT/claude.json`.
 
-Если оба ревьюера завершились с ошибками или их JSON-файлы отсутствуют или
-пусты, то напиши об этом и заверши ревью.
+Если один из ревьюеров упал, покажи хвост его лога и продолжай только
+с оценкой второго ревьюера, явно это отметив.
 
-Оценка claude — поле `structured_output` в последней строке
-`$OUT/claude-review.jsonl` (`"type": "result"`); если `is_error` равно
-`true` или поля `structured_output` нет, считай это ошибкой ревьюера.
+Если упали оба, напиши об этом и заверши оценку этого URL.
 
 ## Шаг 4. Объедини результаты
 
@@ -161,22 +135,10 @@ echo "claude effort: ${CLAUDE_CODE_EFFORT_LEVEL:-default}"
 
 ## Шаг 6. Статистика ревьюеров
 
-В конце ответа после пустой строки добавь две строки, по одной на ревьюера:
-модель, effort, суммарное время работы и суммарное количество токенов
-по всем URL  Для упавшего ревьюера покажи то, что удалось узнать, остальное
-замени на "?". Пример:
+В конце ответа после пустой строки добавь две строки `🤖` — модель, effort,
+суммарное время работы и суммарное количество токенов каждого ревьюера
+по всем URL — из вывода команды:
 
+```sh
+"${CLAUDE_SKILL_DIR}/../lib/run-reviewers.sh" --stats "$OUT"/[0-9]*/
 ```
-🤖 claude-opus-5-5, high, 4м 12с, 2.1M
-🤖 gpt-6.1-sol, high, 3м 5с, 1.2M
-```
-
-Откуда брать значения:
-- claude, последняя строка `$OUT/claude-review.jsonl` (`"type": "result"`):
-  модель — ключ в `modelUsage` с наибольшим `costUSD`; время —
-  `duration_ms`; токены — сумма `inputTokens`, `outputTokens`,
-  `cacheReadInputTokens`, `cacheCreationInputTokens` по всем моделям в
-  `modelUsage`. Effort — строка `claude effort:` из вывода шага 2.
-- codex, `$OUT/codex-review.log`: модель и effort — строки `model:` и
-  `reasoning effort:` в заголовке лога; время — `time:` из вывода шага 2;
-  токены — число после строки `tokens used` в конце лога.

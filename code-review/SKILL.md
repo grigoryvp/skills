@@ -4,7 +4,7 @@ description: Ревью изменений в текущей ветке или �
 argument-hint: "[файл]"
 disable-model-invocation: true
 metadata:
-  version: "1.0.7"
+  version: "1.0.8"
 # - Скилл заменяет встроенный /code-review
 # - Если запускать ревьюеров в фоне, то claude считает это "завершение хода"
 #   и отправляет в терминал OSC 7501 "done", так что терминал показывает
@@ -39,46 +39,25 @@ JSON-схема замечаний: `${CLAUDE_SKILL_DIR}/code-review.schema.json
 результата выполнения:
 
 ```sh
-# codex -o fails with ENOTDIR if the path contains a symlink.
-mkdir -p "$OUT" && OUT=$(cd "$OUT" && pwd -P)
 review_file='$ARGUMENTS'
 # The path has a leading "@" if it was entered as a file mention.
-printf 'REVIEW_FILE=%s\n' "${review_file#@}" \
-  | uvx --from jinja2-cli jinja2 --format=env --strict \
-    "${CLAUDE_SKILL_DIR}/code-review.md" \
-  > "$OUT/code-review-prompt.md" || exit 1
-
-start=$(date +%s)
-codex exec -s read-only --ephemeral \
-  --output-schema "${CLAUDE_SKILL_DIR}/code-review.schema.json" \
-  -o "$OUT/codex-review.json" - < "$OUT/code-review-prompt.md" \
-  > "$OUT/codex-review.log" 2>&1 &
-codex_pid=$!
-
-claude -p --output-format stream-json --verbose \
-  --json-schema "$(cat "${CLAUDE_SKILL_DIR}/code-review.schema.json")" \
-  < "$OUT/code-review-prompt.md" \
-  > "$OUT/claude-review.jsonl" 2> "$OUT/claude-review.log" &
-claude_pid=$!
-
-wait "$codex_pid"; rc=$?
-echo "codex exit: $rc, time: $(( $(date +%s) - start ))s"
-wait "$claude_pid"; echo "claude exit: $?"
-echo "claude effort: ${CLAUDE_CODE_EFFORT_LEVEL:-default}"
+"${CLAUDE_SKILL_DIR}/../lib/run-reviewers.sh" \
+  --var "REVIEW_FILE=${review_file#@}" \
+  "${CLAUDE_SKILL_DIR}/code-review.md" \
+  "${CLAUDE_SKILL_DIR}/code-review.schema.json" \
+  "$OUT"
 ```
 
 ## Шаг 3. Проверь результаты ревьюеров
 
-Если один из ревьюеров завершился с ошибкой или его JSON-файл отсутствует или
-пуст, покажи хвост лога и продолжай только с замечаниями второго ревьюера,
-явно это отметив.
+Скрипт печатает статус каждого ревьюера и хвост лога упавшего. Замечания
+ревьюера, завершившегося успешно, — в `$OUT/codex.json` и `$OUT/claude.json`.
 
-Если оба ревьюера завершились с ошибками или их JSON-файлы отсутствуют или
-пусты, то напиши об этом и заверши ревью.
+Если один из ревьюеров упал, покажи хвост его лога и продолжай только
+с замечаниями второго ревьюера, явно это отметив.
 
-Замечания claude — поле `structured_output` в последней строке
-`$OUT/claude-review.jsonl` (`"type": "result"`); если `is_error` равно
-`true` или поля `structured_output` нет, считай это ошибкой ревьюера.
+Если упали оба (скрипт завершился с ненулевым кодом), напиши об этом
+и заверши ревью.
 
 ## Шаг 4. Объедини результаты
 
@@ -159,22 +138,6 @@ echo "claude effort: ${CLAUDE_CODE_EFFORT_LEVEL:-default}"
 
 ## Шаг 6. Статистика ревьюеров
 
-В конце ответа после пустой строки добавь две строки, по одной на ревьюера:
-модель, effort, время работы и количество токенов. Для упавшего ревьюера
-покажи то, что удалось узнать, остальное замени на `?`.
-Пример:
-
-```
-🤖 claude-opus-5-5, high, 4м 12с, 2.1M
-🤖 gpt-6.1-sol, high, 3м 5с, 1.2M
-```
-
-Откуда брать значения:
-- claude, последняя строка `$OUT/claude-review.jsonl` (`"type": "result"`):
-  модель — ключ в `modelUsage` с наибольшим `costUSD`; время —
-  `duration_ms`; токены — сумма `inputTokens`, `outputTokens`,
-  `cacheReadInputTokens`, `cacheCreationInputTokens` по всем моделям в
-  `modelUsage`. Effort — строка `claude effort:` из вывода шага 2.
-- codex, `$OUT/codex-review.log`: модель и effort — строки `model:` и
-  `reasoning effort:` в заголовке лога; время — `time:` из вывода шага 2;
-  токены — число после строки `tokens used` в конце лога.
+В конце ответа после пустой строки добавь две строки `🤖` из вывода шага 2
+как есть: модель, effort, время работы и количество токенов каждого
+ревьюера.

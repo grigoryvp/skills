@@ -1,0 +1,31 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["decisions"],
+  "properties": {
+    "decisions": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["ids", "topic", "decision", "category", "reason", "fix", "ref", "recurrences"],
+        "properties": {
+          "ids": { "type": "array", "items": { "type": "string" }, "minItems": 1 },
+          "topic": { "type": "string" },
+          "decision": { "type": "string", "enum": ["fix", "reject", "defer"] },
+          "category": {
+            "type": "string",
+            "enum": [
+              "in-scope", "assumption", "hypothetical", "pre-existing", "decision",
+              "fix-of-fix", "style", "done", "design", "oscillation"
+            ]
+          },
+          "reason": { "type": "string" },
+          "fix": { "type": "string" },
+          "ref": { "type": ["string", "null"] },
+          "recurrences": { "type": "integer", "minimum": 0 }
+        }
+      }
+    }
+  }
+}
