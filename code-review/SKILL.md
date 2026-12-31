@@ -1,10 +1,10 @@
 ---
 name: code-review
-description: Ревью изменений в текущей ветке или всего кода указанного файла
-argument-hint: "[файл]"
+description: Ревью изменений в текущей ветке, незакоммиченных изменений или всего кода указанного файла
+argument-hint: "[--changes | файл]"
 disable-model-invocation: true
 metadata:
-  version: "1.0.8"
+  version: "1.0.9"
 # - Скилл заменяет встроенный /code-review
 # - Если запускать ревьюеров в фоне, то claude считает это "завершение хода"
 #   и отправляет в терминал OSC 7501 "done", так что терминал показывает
@@ -14,14 +14,23 @@ metadata:
 Проведи ревью двумя независимыми ревьюерами параллельно, затем объедини их
 замечания.
 
-Файл для ревью: `$ARGUMENTS`. Если файл указан, то ревью всего кода файла,
-если не указан — всех изменений в текущей ветке.
+Аргумент: `$ARGUMENTS`. Он определяет, что ревьюить:
+- не указан — все изменения в текущей ветке, включая незакоммиченные;
+- `--changes` — незакоммиченные изменения в рабочей копии;
+- путь к файлу — весь код файла.
+
+Если аргумент начинается с `-`, но не равен в точности `--changes` — сообщи
+и заверши выполнение скилла.
 
 Промпт ревью: `${CLAUDE_SKILL_DIR}/code-review.md`.
 JSON-схема замечаний: `${CLAUDE_SKILL_DIR}/code-review.schema.json`.
 Результаты складывай в scratchpad-директорию сессии `$OUT`.
 
-## Шаг 1. Актуализируй репозиторий
+## Шаг 1. Подготовь репозиторий
+
+Если указан `--changes`, только проверь, что `git status --short -uall`
+показывает изменения. Если их нет — сообщи и заверши выполнение скилла, если
+есть — переходи к шагу 2.
 
 Выполни fetch репозитория в рабочей директории.
 
@@ -39,10 +48,14 @@ JSON-схема замечаний: `${CLAUDE_SKILL_DIR}/code-review.schema.json
 результата выполнения:
 
 ```sh
-review_file='$ARGUMENTS'
-# The path has a leading "@" if it was entered as a file mention.
+target='$ARGUMENTS'
+case "$target" in
+  --changes) var=REVIEW_CHANGES=1 ;;
+  # The path has a leading "@" if it was entered as a file mention.
+  *) var="REVIEW_FILE=${target#@}" ;;
+esac
 "${CLAUDE_SKILL_DIR}/../lib/run-reviewers.sh" \
-  --var "REVIEW_FILE=${review_file#@}" \
+  --var "$var" \
   "${CLAUDE_SKILL_DIR}/code-review.md" \
   "${CLAUDE_SKILL_DIR}/code-review.schema.json" \
   "$OUT"
